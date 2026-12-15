@@ -118,8 +118,41 @@
 | 体积 / 性能 | 会话可能很长，每次 assistant/message 都要扫描 | 只扫描 `text` 块；对无标题回复不保存标题数组；无关事件返回原 state 引用，`Object.is` 抑制下游；`stateVersion` 标明折叠语义（v1）。 |
 | DSH 运行时验证需要重启 | Host 端新增投影，加载需要 Host 进程激活 | 按 AGENTS §4.2：先完成构建/文档/本地提交，明确告知用户重启 DSH 后再验证 GUI/跳转；不自行重启或绕过。 |
 
-### 待用户确认
+### 待用户确认（已确认，见下）
 
 1. 是否按本方案进入阶段二实施（Host 投影 + Client section + 点击跳转）。
 2. “回复”编号默认按全部含文本输出的模型回复计数（目录只列有标题的回复，可能跳号）；若要“只对显示的回复连续编号”，请在确认时说明。
 3. 自动定位（P2 滚动高亮）是否要在首版一并实现；默认首版优先确保目录树与点击跳转，P2 可随后补。
+
+用户 2026-12-15 确认：回复编号按默认规则；自动定位一并实现。已进入阶段二。
+
+## 2026-12-15 阶段二实施与验证记录
+
+### 实际实施方案（与阶段一预期的差异）
+
+- **标题解析改用 `marked@18.4.2`**（不再手写扫描器）。`package.json` 以精确版本声明 `marked`，`node scripts/build.mjs --pin marked@18.4.2` 写入 `deps.lock.json` 并把 12 个文件物化到 `node_modules/`；它为唯一运行时依赖，仅 Host 端 `lib/headings.js` 导入。实现用 `new Marked({ gfm: true, breaks: false })` 的 `lexer()` 递归遍历块级 token（包括 blockquote 的 `tokens` 与 list 的 `items[].tokens`），收集 `heading` token，递归压平其 inline token（强调、codespan、link、image alt 等）。这样能正确忽略围栏/缩进代码、处理 ATX 与 Setext、引用内标题、列表内标题、闭合 `#` 与转义；解析异常时该文本块返回空列表，不让 projection 停止。首版不引入 DSH 渲染器的 mdast 自定义扩展（如数学块），差异已在 README 记录。
+- **投影状态**：`{ replies: TocReply[] }`，`TocReply = { reply, seq, turn, step, headings: [{ depth, text }] }`。`apply` 只接受 `surfaceOp === 'append'` 的 `assistant/message`（与 Chat 的 `assistantDefinition.match` 一致）；只取 `message.content` 中 `type: 'text'` 且 `trim() !== ''` 的块。`(turn, step)` 作为一步的回复身份：同一步后续 append 消息替换内容并保留 `reply` 序号（无文本的后续消息把该步 headings 清空但不释放编号）；新步骤分配 `replies.length + 1`。无标题的可见文本回复也保存在 state 里（headings 为空），因此后续回复编号不会漂移；`wire.view` 才过滤出 `headings.length > 0` 的条目。`stateVersion: 1`；`stateSchema`/`viewSchema` 用带 `parse` 的朴素运行时校验对象（与 `dsh-chat-mode/preset.js` 同模式），校验失败抛错；`wire.summary: false`。
+- **Client section**：`client.js` 以 `window.__ModuleLoader__.load` 返回 `{ inject: ['slots', 'locale', 'sessions'], apply }`；注册 `conversation.session.panel.section`（`id: 'session-panel-toc'`、`order: 50`、`label: () => t('title')`、`locale: 'dsh-session-panel-toc'`），以 `ctx.locale.register` 注册 zh/en 字典（10 个 key），`ctx.effect` 注入/清理样式。用 `useProjection('sessionPanelToc')`、`useChat(snapshot => snapshot.nodes)` 与 `useChat(snapshot => snapshot.order)`；`buildForest()` 用按 depth 的栈把 H1–H6 组织为嵌套树；回复分组默认展开、可折叠，标题行带 `H2` 等级别标记与 `aria-current="location"`。面板 section 为空时返回 `null`。
+- **跳转（实际细节）**：`findAssistantKey(order, nodes, seq)` 通过 `assistant-step` 节点的 `data.finalNode.seq` 找到 node key（实际 key 形如 `14:assistant-step1:61`：kind 长度 + kind + 业务 id）。未加载时用 `ctx.sessions.binding(sessionId)?.session.loadThrough(reply.seq)` 拉取历史，然后轮询 `chatOrder` 与 DOM 直到节点出现（上限 12s + 4s）。响应标题仍按 `[data-chat-node-key]` 包装内 `h1..h6` 顺序取第 k 个并排除 `[data-variant="think"]` 后代；若目标不可见，先点该 turn `button[data-turn-process]`，再点所在 `[data-chat-group-key]` 内的折叠按钮。定位后调用 `scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })`，加 `dsp-toc-flash` 描边类并在 1.6s 后移除。
+- **自动定位（P2，已实现）**：`useEffect` 监听 document 捕获阶段的 `scroll`、window `resize`，在 `[data-chat-flow]` 上挂 `MutationObserver`（childList / hidden / data-turn-process-hidden 等）；用 rAF 合并，收集已加载回复的响应标题，取视口阈值上方最近的标题（无则取下方最近的标题）作为 `activeId`；阈值最终取 `window.innerHeight * 0.55`（下限 72px），确保点击后已滚动到视口中央（50%）的标题被判为当前项。高亮通过行背景、左侧 2px 品牌色条与 `aria-current` 显示。
+
+### 实际发现的问题与解决办法
+
+1. **自动高亮 `row.scrollIntoView()` 会滚动整个会话**。DevTools 实测 `document.querySelector('[data-dsh-session-panel-toc-root]').closest('[data-conversation-scroll]')` 非空，TOC 与会话标题同在 `[data-conversation-scroll]` 内（其 `scrollBody` 包含 ChatView 的 `frame`、aside 与 `flow`）。自动定位首次实现用 `row.scrollIntoView({ block: 'nearest' })` 让目录跟随高亮，平滑滚动途中每经过一个标题就会再次滚动共享 scrollport，打断并重定位跳转（表现为点击后跳到别的标题/原地不动）。**修法**：只调整 `[data-session-panel]` 自身的 `scrollTop`（依据 row 与 panel 的 `getBoundingClientRect()` 和 6px 内边距），隐藏行（`getClientRects().length === 0`）不处理。修复后高亮行仍能在面板内自动滚入视野，聊天滚动不再被干扰。
+2. **`loadThrough()` 后首次滚动被 ChatView 自身的“跟随尾部/历史落位”覆盖**。实测新页面初始只有 163 个 `[data-chat-node-key]` 节点，回复 1 不在其中；点击“调查结论”后历史加载到 463 个节点、`reply1` 的两个包装（reasoning/response 分区）出现，但视图仍在旧位置且无失败消息（`aria-busy` 已清零）。原因是 `loadThrough` 完成后 ChatView 的 history `useLayoutEffect` 会按 `followingTail` 再执行一次 `followTail()`；我们的 `scrollIntoView` 可能先于/紧随这次落位，随后被拉回。**修法**：`loadThrough` resolve 后等待 `settleLayout()`（40ms + 2 个 rAF）让 ChatView 提交新窗口并完成其落位，确认找到 node 后再等一次 `settleLayout()`，然后才 `scrollIntoView`；并在定位循环中保留对 `heading` 的重新查询。修复后同一场景（初始 163 节点、回复 1 未加载）点击后成功加载到 463 节点并滚到“调查结论”，顶部出现“已到会话开头”提示。
+3. **高亮阈值导致“跳到目标但高亮还停在前一项”**。`scrollIntoView({ block: 'center' })` 把目标放在视口约 50% 处，而最初阈值 0.3×innerHeight（并有 220px 上限）使目标仍未越过阅读线，高亮落到前一个标题。**修法**：`SCROLL_THRESHOLD = 0.55` 并去掉 220px 上限；实测点击“已做验证”等高亮正确对应当前标题，滚轮上滑时高亮随之回退到前文标题。
+4. **排查期间的刷新方式**：焦点在 DevTools 时发送 Cmd+R 得到的结果不稳定（控制台保留旧日志），于是统一用 DevTools 控制台执行 `location.reload()` 刷新页面，确认客户端脚本确实重新加载。此点只是验证手段，不进入插件代码。
+
+### 验证结果
+
+- `node scripts/build.mjs` / `npm run verify`：全部检查通过（真实文件、依赖锁与 marked 12 文件完整性、清单契约、`index.js`/`client.js` 解析、`npm test`、Host 探针）。
+- `npm test`：22 个用例全部通过。覆盖标题解析（ATX、Setext、围栏/缩进代码、引用与列表内标题、行内压平、闭合/转义、空标题、CRLF、异常输入）、投影折叠（仅 append、同一步替换、无标题占位编号、schema 与 JSON 往返）、Client 槽位注册/字典/样式注入契约。
+- 安装：`plugin_manager install_bundle` 指向本目录，返回 `stage: enable`、`enabled: true`、`application: applied`、`version: 0.1.0`、`warnings: []`。随后 `Slots.listSubTree('conversation.session.panel.section')` 的 occupants 出现 `{ id: 'session-panel-toc', order: 50, active: true }`；新投影随 `assistant/message` 实时到达，未要求重启（`application: applied`）。安装使用 profile 的 `link:`，无需另建 `node_modules` 的链接（依赖目录由本插件的 BUILD-SYSTEM 物化）。
+- GUI 运行时验证（DSH Desktop 0.3.0-rc.2，真实会话）：
+  - 当前会话：面板在 Environment 与“自动电脑操作”之间显示“目录”，`回复1` 下两行 H2（“调研结论（运行版本 0.3.0-rc.2）”“请确认进入阶段二”），各带 `2 个标题` 计数；点击“请确认进入阶段二”后聊天滚到该标题并出现短暂描边，目录高亮同步到该行。
+  - 多回复会话“过滤 chat 预设的无关工具与上下文注入”：目录显示 `回复1/2/3/4/7`（计数 4/4/4/2/2），无标题的回复 5、6 被跳过但编号保留；H2 下的 H3 正确缩进为子节点。点击 `回复2` 的“已做验证”后聊天定位并短暂描边，面板高亮行一致。
+  - 折叠：点击“回复1”行收起/展开标题组正常。
+  - 未加载历史：`location.reload()` 后的新窗口只有 163 个 chat node、回复1 不在 DOM；点击“回复1 → 调查结论”后经 `loadThrough` 增至 463 个节点并滚到该标题，聊天顶部显示“已到会话开头”。
+  - 自动定位：鼠标滚轮上滑时，面板高亮从后文标题逐级移动到前文标题；面板自身只滚自己的 `scrollTop`，不改变聊天位置（修复后实测）。
+  - 控制台（DevTools）未见本插件抛出的异常；仅见既有的 `changes.summary` 等与本插件无关的 404 请求。
+- 运行时须观察到的限制：本会话的目录可见标题全部为 H2，H2→H3 嵌套与多回复在另一条真实会话中验证；`data-turn-process` 折叠展开路径只在代码中断言，未在 GUI 中刻意触发折叠回复场景。标题解析对 DSH 数学块/CJK 扩展的差异与 README 一致。

@@ -34,7 +34,9 @@ window.__ModuleLoader__.load({
     const FLASH_MS = 1400
     const LOAD_POLL_MS = 80
     const RENDER_POLL_MS = 60
-    const SCROLL_THRESHOLD = 0.3
+    // A clicked heading is scrolled to the middle of the viewport; the reading
+    // line must sit below that point so the clicked heading becomes current.
+    const SCROLL_THRESHOLD = 0.55
     const EMPTY_REPLIES = []
 
     const ZH = {
@@ -265,6 +267,7 @@ window.__ModuleLoader__.load({
         }
         try {
           let key = findAssistantKey(liveRef.current.chatOrder, liveRef.current.chatNodes, reply.seq)
+          let loadedHistory = false
           if (key === undefined) {
             const binding = ctx.sessions !== undefined && typeof ctx.sessions.binding === 'function'
               ? ctx.sessions.binding(sessionId)
@@ -275,6 +278,12 @@ window.__ModuleLoader__.load({
             }
             try {
               await session.loadThrough(reply.seq)
+              loadedHistory = true
+              // Let ChatView commit the enlarged history window and finish its
+              // own post-history layout before scrolling. Otherwise its
+              // follow-tail landing can run after our scroll and pull the
+              // reader back to the position they had before the jump.
+              await settleLayout()
             } catch (error) {
               throw new JumpFailure('failed', error)
             }
@@ -287,6 +296,7 @@ window.__ModuleLoader__.load({
               await wait(LOAD_POLL_MS)
             }
           }
+          if (loadedHistory) await settleLayout()
           const root = rootRef.current
           const scope = root === null ? null : findChatScope(root)
           if (scope === null) throw new JumpFailure('missing')
@@ -371,7 +381,7 @@ window.__ModuleLoader__.load({
         const compute = () => {
           raf = 0
           if (disposed) return
-          const threshold = Math.max(72, Math.min(220, window.innerHeight * SCROLL_THRESHOLD))
+          const threshold = Math.max(72, window.innerHeight * SCROLL_THRESHOLD)
           let active = null
           let best = -Infinity
           let below = null
@@ -424,13 +434,28 @@ window.__ModuleLoader__.load({
       }, [replies, chatOrder, chatNodes])
 
       // Keep the highlighted table-of-contents row inside the scrollable panel.
+      //
+      // The panel is rendered inside the shared conversation scrollport (the
+      // ChatView frame is a child of `[data-conversation-scroll]`), so
+      // `row.scrollIntoView()` would also scroll the transcript and could
+      // interrupt a smooth jump to a heading. Move only the panel's own
+      // scrollTop instead.
       useEffect(() => {
         if (activeId === null) return
         const root = rootRef.current
         if (root === null) return
+        const panel = root.closest('[data-session-panel]')
+        if (panel === null) return
         for (const row of root.querySelectorAll('[data-dsp-toc-id]')) {
           if (row.getAttribute('data-dsp-toc-id') !== activeId) continue
-          if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+          // A collapsed panel section or a hidden row has no boxes; leave the
+          // panel scroll alone in that case.
+          if (row.getClientRects().length === 0) break
+          const rowRect = row.getBoundingClientRect()
+          const panelRect = panel.getBoundingClientRect()
+          const inset = 6
+          if (rowRect.top < panelRect.top + inset) panel.scrollTop += rowRect.top - panelRect.top - inset
+          else if (rowRect.bottom > panelRect.bottom - inset) panel.scrollTop += rowRect.bottom - panelRect.bottom + inset
           break
         }
       }, [activeId])
