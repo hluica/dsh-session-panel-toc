@@ -1,0 +1,58 @@
+{
+  "name": "@local/dsh-session-panel-toc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Add a table-of-contents section to the DeepSeek Harness session panel, built from Markdown headings in model replies, with click-to-jump and reading position highlighting.",
+  "license": "MIT",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-session-panel",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "rebuild": "node scripts/build.mjs --force",
+    "verify": "node scripts/verify.mjs",
+    "clean": "node scripts/build.mjs --clean",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "marked": "18.4.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": "^0.3.0-rc.2"
+  }
+}

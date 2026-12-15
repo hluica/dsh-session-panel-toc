@@ -1,0 +1,14 @@
+{
+  "lockfileVersion": 1,
+  "registry": "https://registry.npmjs.org/",
+  "packages": {
+    "marked@18.4.2": {
+      "name": "marked",
+      "version": "18.4.2",
+      "resolved": "https://registry.npmjs.org/marked/-/marked-18.4.2.tgz",
+      "integrity": "sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==",
+      "vendor": "*",
+      "dependencies": {}
+    }
+  }
+}

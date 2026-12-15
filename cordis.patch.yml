@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-session-panel-toc
+      name: '@local/dsh-session-panel-toc'
